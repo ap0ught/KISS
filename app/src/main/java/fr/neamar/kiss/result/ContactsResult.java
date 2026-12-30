@@ -211,7 +211,7 @@ public class ContactsResult extends CallResult<ContactsPojo> {
                         try (InputStream inputStream = context.getContentResolver()
                                 .openInputStream(pojo.icon)) {
                             icon = Drawable.createFromStream(inputStream, null);
-                        } catch (IOException e) {
+                        } catch (IOException | SecurityException e) {
                             Log.d(TAG, "Unable to load contact icon", e);
                         }
                     }

@@ -2,6 +2,7 @@ package fr.neamar.kiss.utils;
 
 import static java.util.Collections.emptySet;
 
+import android.content.ContentProviderClient;
 import android.content.ContentUris;
 import android.content.Context;
 import android.content.Intent;
@@ -10,6 +11,7 @@ import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.database.Cursor;
 import android.net.Uri;
+import android.os.Build;
 import android.provider.ContactsContract;
 
 import androidx.preference.PreferenceManager;
@@ -53,6 +55,27 @@ public class MimeTypeUtils {
             return emptySet();
         }
 
+        if (context.getPackageManager().resolveContentProvider(ContactsContract.AUTHORITY, 0) == null) {
+            return emptySet();
+        }
+
+        try {
+            ContentProviderClient client = context.getContentResolver().acquireContentProviderClient(ContactsContract.AUTHORITY);
+            if (client == null) {
+                return emptySet();
+            } else {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    client.close();
+                } else {
+                    //noinspection deprecation
+                    client.release();
+                }
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "Contacts provider not accessible on this device: " + e.getMessage());
+            return emptySet();
+        }
+
         long start = System.currentTimeMillis();
 
         Set<String> mimeTypes = new HashSet<>();
@@ -71,6 +94,8 @@ public class MimeTypeUtils {
                     }
                 }
             }
+        } catch (Exception e) {
+            Log.w(TAG, "Failed to query supported contact mime types", e);
         }
 
         // always add classic phone contacts

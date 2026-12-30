@@ -1,9 +1,11 @@
 package fr.neamar.kiss.loader;
 
+import android.content.ContentProviderClient;
 import android.content.ContentUris;
 import android.content.Context;
 import android.database.Cursor;
 import android.net.Uri;
+import android.os.Build;
 import android.provider.ContactsContract;
 import android.text.TextUtils;
 
@@ -48,117 +50,144 @@ public class LoadContactsPojos extends LoadPojos<ContactsPojo> {
             return contacts;
         }
 
+        if (ctx.getPackageManager().resolveContentProvider(ContactsContract.AUTHORITY, 0) == null) {
+            Log.w(TAG, "Contacts provider not found on this device");
+            return contacts;
+        }
+
+        try {
+            ContentProviderClient client = ctx.getContentResolver().acquireContentProviderClient(ContactsContract.AUTHORITY);
+            if (client == null) {
+                Log.w(TAG, "Contacts provider client not available on this device");
+                return contacts;
+            } else {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    client.close();
+                } else {
+                    //noinspection deprecation
+                    client.release();
+                }
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "Contacts provider not accessible on this device: " + e.getMessage());
+            return contacts;
+        }
+
         // Skip if we don't have any mime types to be shown
         Set<String> mimeTypes = MimeTypeUtils.getActiveMimeTypes(ctx);
         if (mimeTypes.isEmpty()) {
             return contacts;
         }
 
-        // Query basic contact information and keep in memory to prevent duplicates
-        Map<String, BasicContact> basicContacts = new HashMap<>();
-        long startBasicContacts = System.currentTimeMillis();
-        try (Cursor contactCursor = ctx.getContentResolver().query(
-                ContactsContract.Contacts.CONTENT_URI,
-                new String[]{ContactsContract.Contacts.LOOKUP_KEY,
-                        ContactsContract.Contacts._ID,
-                        ContactsContract.Contacts.DISPLAY_NAME_PRIMARY,
-                        ContactsContract.Contacts.DISPLAY_NAME_ALTERNATIVE,
-                        ContactsContract.Contacts.PHONETIC_NAME,
-                        ContactsContract.Contacts.PHOTO_ID,
-                        ContactsContract.Contacts.PHOTO_URI}, null, null, null)) {
-            if (contactCursor != null) {
-                if (contactCursor.getCount() > 0) {
-                    int lookupIndex = contactCursor.getColumnIndex(ContactsContract.Contacts.LOOKUP_KEY);
-                    int contactIdIndex = contactCursor.getColumnIndex(ContactsContract.Contacts._ID);
-                    int displayNameIndex = contactCursor.getColumnIndex(ContactsContract.Contacts.DISPLAY_NAME_PRIMARY);
-                    int displayNameAlternativeIndex = contactCursor.getColumnIndex(ContactsContract.Contacts.DISPLAY_NAME_ALTERNATIVE);
-                    int phoneticNameIndex = contactCursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.PHONETIC_NAME);
-                    int photoIdIndex = contactCursor.getColumnIndex(ContactsContract.Contacts.PHOTO_ID);
-                    int photoUriIndex = contactCursor.getColumnIndex(ContactsContract.Contacts.PHOTO_URI);
-                    while (contactCursor.moveToNext() && !isCancelled()) {
-                        BasicContact basicContact = new BasicContact(
-                                contactCursor.getString(lookupIndex),
-                                contactCursor.getLong(contactIdIndex),
-                                contactCursor.getString(displayNameIndex),
-                                contactCursor.getString(displayNameAlternativeIndex),
-                                contactCursor.getString(phoneticNameIndex),
-                                contactCursor.getString(photoIdIndex),
-                                contactCursor.getString(photoUriIndex)
-                        );
-                        basicContacts.put(basicContact.getLookupKey(), basicContact);
+        try {
+            // Query basic contact information and keep in memory to prevent duplicates
+            Map<String, BasicContact> basicContacts = new HashMap<>();
+            long startBasicContacts = System.currentTimeMillis();
+            try (Cursor contactCursor = ctx.getContentResolver().query(
+                    ContactsContract.Contacts.CONTENT_URI,
+                    new String[]{ContactsContract.Contacts.LOOKUP_KEY,
+                            ContactsContract.Contacts._ID,
+                            ContactsContract.Contacts.DISPLAY_NAME_PRIMARY,
+                            ContactsContract.Contacts.DISPLAY_NAME_ALTERNATIVE,
+                            ContactsContract.Contacts.PHONETIC_NAME,
+                            ContactsContract.Contacts.PHOTO_ID,
+                            ContactsContract.Contacts.PHOTO_URI}, null, null, null)) {
+                if (contactCursor != null) {
+                    if (contactCursor.getCount() > 0) {
+                        int lookupIndex = contactCursor.getColumnIndex(ContactsContract.Contacts.LOOKUP_KEY);
+                        int contactIdIndex = contactCursor.getColumnIndex(ContactsContract.Contacts._ID);
+                        int displayNameIndex = contactCursor.getColumnIndex(ContactsContract.Contacts.DISPLAY_NAME_PRIMARY);
+                        int displayNameAlternativeIndex = contactCursor.getColumnIndex(ContactsContract.Contacts.DISPLAY_NAME_ALTERNATIVE);
+                        int phoneticNameIndex = contactCursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.PHONETIC_NAME);
+                        int photoIdIndex = contactCursor.getColumnIndex(ContactsContract.Contacts.PHOTO_ID);
+                        int photoUriIndex = contactCursor.getColumnIndex(ContactsContract.Contacts.PHOTO_URI);
+                        while (contactCursor.moveToNext() && !isCancelled()) {
+                            BasicContact basicContact = new BasicContact(
+                                    contactCursor.getString(lookupIndex),
+                                    contactCursor.getLong(contactIdIndex),
+                                    contactCursor.getString(displayNameIndex),
+                                    contactCursor.getString(displayNameAlternativeIndex),
+                                    contactCursor.getString(phoneticNameIndex),
+                                    contactCursor.getString(photoIdIndex),
+                                    contactCursor.getString(photoUriIndex)
+                            );
+                            basicContacts.put(basicContact.getLookupKey(), basicContact);
+                        }
                     }
                 }
             }
-        }
-        long endBasicContacts = System.currentTimeMillis();
-        Log.i(TAG, (endBasicContacts - startBasicContacts) + " milliseconds to load " + basicContacts.size() + " basic contacts");
+            long endBasicContacts = System.currentTimeMillis();
+            Log.i(TAG, (endBasicContacts - startBasicContacts) + " milliseconds to load " + basicContacts.size() + " basic contacts");
 
-        // Query raw contact information and keep in memory to prevent duplicates
-        Map<Long, BasicRawContact> basicRawContacts = new HashMap<>();
-        long startRawContacts = System.currentTimeMillis();
-        try (Cursor rawContactCursor = ctx.getContentResolver().query(
-                ContactsContract.RawContacts.CONTENT_URI,
-                new String[]{ContactsContract.RawContacts._ID,
-                        ContactsContract.RawContacts.ACCOUNT_TYPE,
-                        ContactsContract.RawContacts.STARRED}, null, null, null)) {
-            if (rawContactCursor != null) {
-                if (rawContactCursor.getCount() > 0) {
-                    int rawContactIdIndex = rawContactCursor.getColumnIndex(ContactsContract.RawContacts._ID);
-                    int starredIndex = rawContactCursor.getColumnIndex(ContactsContract.RawContacts.STARRED);
-                    while (rawContactCursor.moveToNext() && !isCancelled()) {
-                        BasicRawContact basicRawContact = new BasicRawContact(
-                                rawContactCursor.getLong(rawContactIdIndex),
-                                rawContactCursor.getInt(starredIndex) != 0
-                        );
-                        basicRawContacts.put(basicRawContact.getId(), basicRawContact);
+            // Query raw contact information and keep in memory to prevent duplicates
+            Map<Long, BasicRawContact> basicRawContacts = new HashMap<>();
+            long startRawContacts = System.currentTimeMillis();
+            try (Cursor rawContactCursor = ctx.getContentResolver().query(
+                    ContactsContract.RawContacts.CONTENT_URI,
+                    new String[]{ContactsContract.RawContacts._ID,
+                            ContactsContract.RawContacts.ACCOUNT_TYPE,
+                            ContactsContract.RawContacts.STARRED}, null, null, null)) {
+                if (rawContactCursor != null) {
+                    if (rawContactCursor.getCount() > 0) {
+                        int rawContactIdIndex = rawContactCursor.getColumnIndex(ContactsContract.RawContacts._ID);
+                        int starredIndex = rawContactCursor.getColumnIndex(ContactsContract.RawContacts.STARRED);
+                        while (rawContactCursor.moveToNext() && !isCancelled()) {
+                            BasicRawContact basicRawContact = new BasicRawContact(
+                                    rawContactCursor.getLong(rawContactIdIndex),
+                                    rawContactCursor.getInt(starredIndex) != 0
+                            );
+                            basicRawContacts.put(basicRawContact.getId(), basicRawContact);
+                        }
                     }
                 }
             }
-        }
-        long endRawContacts = System.currentTimeMillis();
-        Log.i(TAG, (endRawContacts - startRawContacts) + " milliseconds to load " + basicRawContacts.size() + " raw contacts");
+            long endRawContacts = System.currentTimeMillis();
+            Log.i(TAG, (endRawContacts - startRawContacts) + " milliseconds to load " + basicRawContacts.size() + " raw contacts");
 
-        // Retrieve contacts' nicknames
-        long startNicks = System.currentTimeMillis();
-        try (Cursor nickCursor = ctx.getContentResolver().query(
-                ContactsContract.Data.CONTENT_URI,
-                new String[]{
-                        ContactsContract.CommonDataKinds.Nickname.NAME,
-                        ContactsContract.Data.LOOKUP_KEY},
-                ContactsContract.Data.MIMETYPE + "= ?",
-                new String[]{ContactsContract.CommonDataKinds.Nickname.CONTENT_ITEM_TYPE},
-                null)) {
-            if (nickCursor != null) {
-                if (nickCursor.getCount() > 0) {
-                    int lookupKeyIndex = nickCursor.getColumnIndex(ContactsContract.Data.LOOKUP_KEY);
-                    int nickNameIndex = nickCursor.getColumnIndex(ContactsContract.CommonDataKinds.Nickname.NAME);
-                    while (nickCursor.moveToNext() && !isCancelled()) {
-                        String lookupKey = nickCursor.getString(lookupKeyIndex);
-                        String nick = nickCursor.getString(nickNameIndex);
+            // Retrieve contacts' nicknames
+            long startNicks = System.currentTimeMillis();
+            try (Cursor nickCursor = ctx.getContentResolver().query(
+                    ContactsContract.Data.CONTENT_URI,
+                    new String[]{
+                            ContactsContract.CommonDataKinds.Nickname.NAME,
+                            ContactsContract.Data.LOOKUP_KEY},
+                    ContactsContract.Data.MIMETYPE + "= ?",
+                    new String[]{ContactsContract.CommonDataKinds.Nickname.CONTENT_ITEM_TYPE},
+                    null)) {
+                if (nickCursor != null) {
+                    if (nickCursor.getCount() > 0) {
+                        int lookupKeyIndex = nickCursor.getColumnIndex(ContactsContract.Data.LOOKUP_KEY);
+                        int nickNameIndex = nickCursor.getColumnIndex(ContactsContract.CommonDataKinds.Nickname.NAME);
+                        while (nickCursor.moveToNext() && !isCancelled()) {
+                            String lookupKey = nickCursor.getString(lookupKeyIndex);
+                            String nick = nickCursor.getString(nickNameIndex);
 
-                        if (nick != null && lookupKey != null) {
-                            BasicContact basicContact = basicContacts.get(lookupKey);
-                            if (basicContact != null) {
-                                basicContact.setNickName(nick);
+                            if (nick != null && lookupKey != null) {
+                                BasicContact basicContact = basicContacts.get(lookupKey);
+                                if (basicContact != null) {
+                                    basicContact.setNickName(nick);
+                                }
                             }
                         }
                     }
                 }
             }
-        }
-        long endNicks = System.currentTimeMillis();
-        Log.i(TAG, (endNicks - startNicks) + " milliseconds to load nicknames");
+            long endNicks = System.currentTimeMillis();
+            Log.i(TAG, (endNicks - startNicks) + " milliseconds to load nicknames");
 
-        // Query all mime types
-        for (String mimeType : mimeTypes) {
-            long startMimeType = System.currentTimeMillis();
-            if (ContactsContract.CommonDataKinds.Phone.CONTENT_ITEM_TYPE.equals(mimeType)) {
-                contacts.addAll(createPhoneContacts(ctx, basicContacts, basicRawContacts));
-            } else {
-                contacts.addAll(createGenericContacts(ctx, mimeType, basicContacts, basicRawContacts));
+            // Query all mime types
+            for (String mimeType : mimeTypes) {
+                long startMimeType = System.currentTimeMillis();
+                if (ContactsContract.CommonDataKinds.Phone.CONTENT_ITEM_TYPE.equals(mimeType)) {
+                    contacts.addAll(createPhoneContacts(ctx, basicContacts, basicRawContacts));
+                } else {
+                    contacts.addAll(createGenericContacts(ctx, mimeType, basicContacts, basicRawContacts));
+                }
+                long endMimeType = System.currentTimeMillis();
+                Log.i(TAG, (endMimeType - startMimeType) + " milliseconds to list contacts for " + mimeType);
             }
-            long endMimeType = System.currentTimeMillis();
-            Log.i(TAG, (endMimeType - startMimeType) + " milliseconds to list contacts for " + mimeType);
+        } catch (Exception e) {
+            Log.w(TAG, "Failed to load contacts", e);
         }
 
         long end = System.currentTimeMillis();
@@ -213,6 +242,8 @@ public class LoadContactsPojos extends LoadPojos<ContactsPojo> {
                     }
                 }
             }
+        } catch (Exception e) {
+            Log.w(TAG, "Failed to query phone contacts", e);
         }
 
         return getFilteredContacts(mapContacts, contact -> contact.normalizedPhone == null ? null : contact.normalizedPhone.toString());
@@ -281,6 +312,8 @@ public class LoadContactsPojos extends LoadPojos<ContactsPojo> {
                     }
                 }
             }
+        } catch (Exception e) {
+            Log.w(TAG, "Failed to query generic contacts for mimeType " + mimeType, e);
         }
 
         return getFilteredContacts(mapContacts, contact -> contact.getContactData().getIdentifier());

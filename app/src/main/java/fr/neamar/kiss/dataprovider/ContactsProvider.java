@@ -1,7 +1,9 @@
 package fr.neamar.kiss.dataprovider;
 
+import android.content.ContentProviderClient;
 import android.database.ContentObserver;
 import android.net.Uri;
+import android.os.Build;
 import android.provider.ContactsContract;
 
 import androidx.annotation.NonNull;
@@ -24,6 +26,7 @@ import fr.neamar.kiss.utils.fuzzy.MatchInfo;
 
 public class ContactsProvider extends Provider<ContactsPojo> {
     protected static final String TAG = ContactsProvider.class.getSimpleName();
+    private boolean isObserverRegistered = false;
     private final ContentObserver cObserver = new ContentObserver(null) {
 
         @Override
@@ -59,12 +62,12 @@ public class ContactsProvider extends Provider<ContactsPojo> {
     public void onCreate() {
         super.onCreate();
         // register content observer if we have permission
-        if (Permission.checkPermission(this, Permission.PERMISSION_READ_CONTACTS)) {
-            getContentResolver().registerContentObserver(ContactsContract.Contacts.CONTENT_URI, false, cObserver);
-        } else {
+        registerObserver();
+        if (!Permission.checkPermission(this, Permission.PERMISSION_READ_CONTACTS)) {
             Permission.askPermission(Permission.PERMISSION_READ_CONTACTS, new Permission.PermissionResultListener() {
                 @Override
                 public void onGranted() {
+                    registerObserver();
                     // Great! Reload the contact provider. We're done :)
                     reload();
                 }
@@ -72,11 +75,59 @@ public class ContactsProvider extends Provider<ContactsPojo> {
         }
     }
 
+    private void registerObserver() {
+        if (isObserverRegistered) {
+            return;
+        }
+
+        if (Permission.checkPermission(this, Permission.PERMISSION_READ_CONTACTS)) {
+            if (getPackageManager().resolveContentProvider(ContactsContract.AUTHORITY, 0) == null) {
+                Log.w(TAG, "Contacts provider not found on this device");
+                return;
+            }
+
+            try {
+                ContentProviderClient client = getContentResolver().acquireContentProviderClient(ContactsContract.AUTHORITY);
+                if (client == null) {
+                    Log.w(TAG, "Contacts provider client not available on this device");
+                    return;
+                } else {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                        client.close();
+                    } else {
+                        //noinspection deprecation
+                        client.release();
+                    }
+                }
+            } catch (Exception e) {
+                Log.w(TAG, "Contacts provider not accessible on this device: " + e.getMessage());
+                return;
+            }
+
+            try {
+                getContentResolver().registerContentObserver(ContactsContract.Contacts.CONTENT_URI, false, cObserver);
+                isObserverRegistered = true;
+            } catch (SecurityException e) {
+                Log.w(TAG, "SecurityException registering contacts content observer: " + e.getMessage());
+            } catch (Exception e) {
+                Log.w(TAG, "Failed to register contacts content observer: " + e.getMessage());
+            }
+        }
+    }
+
     @Override
     public void onDestroy() {
         super.onDestroy();
         //deregister content observer
-        getContentResolver().unregisterContentObserver(cObserver);
+        if (isObserverRegistered) {
+            try {
+                getContentResolver().unregisterContentObserver(cObserver);
+            } catch (Exception e) {
+                Log.w(TAG, "Failed to unregister contacts content observer", e);
+            } finally {
+                isObserverRegistered = false;
+            }
+        }
     }
 
     @Override
